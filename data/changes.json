@@ -53,6 +53,7 @@
   {"date": "2026-12-02", "version": "12.1.10-h6", "kind": "fixed_added", "bugs": ["PAN-340217", "PAN-340770"]},
   {"date": "2026-12-10", "version": "10.2.10-h46", "kind": "version", "bugs": []},
   {"date": "2026-12-10", "version": "10.2.18-h16", "kind": "version", "bugs": []},
+  {"date": "2026-12-10", "version": "11.1.6-h43", "kind": "version", "bugs": ["PAN-267128", "PAN-274907", "PAN-301942", "PAN-303663", "PAN-317126", "PAN-326705", "PAN-333060", "PAN-333238", "PAN-341061"]},
   {"date": "2026-12-10", "version": "11.1.16-h8", "kind": "version", "bugs": []},
   {"date": "2026-12-10", "version": "11.2.7-h26", "kind": "version", "bugs": []},
   {"date": "2026-12-10", "version": "11.2.16-h4", "kind": "version", "bugs": []},
