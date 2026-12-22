@@ -30,6 +30,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if args.command == "collect":
         client = collect.Client()
+        pages = collect.load_pages(args.pages)
+        fetched = []
         with report.source(args.report, "sitemap", collect.SITEMAP_URL):
             pages = collect.update_pages(args.pages, client)
         with report.source(args.report, "pages"):
@@ -50,6 +52,9 @@ def main() -> None:
         left = report.check(report.load(args.report))
         for line in left:
             print(line)
+        # Not red yet: an annotation on the page of the run.
+        for line in report.waiting(report.load(args.report)):
+            print(f"::warning::{line}")
         sys.exit(1 if left else 0)
     elif args.command == "build":
         summary = build.build_site(args.output, args.pages, args.changes, args.lifecycle, args.schedule,

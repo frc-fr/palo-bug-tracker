@@ -256,3 +256,32 @@ def test_rules_across_pages():
     found = extract.crossed(documents)
     assert [(f["rule"], f["ids"]) for f in found["a/k1"]] == [("resolved_unplaced", ["PAN-2"])]
     assert [(f["rule"], f["ids"]) for f in found["a/all"]] == [("known_repeated", ["PAN-1"])]
+
+
+def test_a_page_that_fails_does_not_stop_the_others(tmp_path):
+    class Answer:
+        status_code = 200
+        content = ('<div class="book-pdf-content"><h1>T</h1>').encode()
+
+    class Client:
+        def request(self, method, url):
+            if url.endswith("/a"):
+                raise RuntimeError("giving up after 4 attempts")
+            return Answer()
+
+    pages = {"a": {"path": "a", "listed": True, "lastmod": "1"}, "b": {"path": "b", "listed": True, "lastmod": "1"}}
+    assert collect.fetch_pages(pages, tmp_path, Client(), "2026-01-01") == ["b"]
+    assert collect.due(pages["a"]) and not collect.due(pages["b"])
+
+
+def test_the_report_covers_the_pages_out_of_the_cache(tmp_path):
+    from palobugs import report
+    path = "pan-os/11-1/pan-os-release-notes/pan-os-11-1-4-known-and-addressed-issues/pan-os-11-1-4-addressed-issues"
+    collect.save_pages(tmp_path / "pages.json", {path: {"path": path, "branch": "11.1", "listed": True, "lastmod": "1",
+                                                        "fetched": "2026-01-01", "fetched_lastmod": "1"}})
+    page = parser.parse_page("<h1>PAN-OS 11.1.4 Addressed Issues</h1><table><tr><td>PAN-123456</td><td>Fixed.</td></tr></table>", path)
+    extract.write_page(extract.output_path(tmp_path / "extracted", "11.1", path), path, "11.1", page)
+    assert extract.extract_all(tmp_path / "cache", tmp_path / "extracted", tmp_path / "changes.json", tmp_path / "pages.json",
+                               tmp_path / "report.json") == []
+    built = report.load(tmp_path / "report.json")
+    assert built["totals"]["read"] == 1 and built["groups"][0]["read"] == 1 and built["documents"] == []

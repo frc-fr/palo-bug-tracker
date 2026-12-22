@@ -123,20 +123,24 @@ def extract_all(cache: Path, output: Path, changes_path: Path, pages_path: Path,
     before = extracted_by_path(output)
     previous = {d["key"]: d for d in report.load(report_path).get("documents", [])}
     written: Dict[str, dict] = {}
-    pages: Dict[str, Tuple[dict, List[dict], Dict[str, set], bool, str]] = {}
+    pages: Dict[str, Tuple[dict, List[dict], dict, bool, str]] = {}
     headings: Dict[str, Dict[str, bool]] = {}
     urls: Dict[str, str] = {}
     prose: List[dict] = []
-    for path, entry in sorted(load_pages(pages_path).items()):
+    listed = load_pages(pages_path)
+    # What the last reading of each page said: a page the cache no longer holds is reported from it.
+    summaries_path = report.summaries_path(report_path)
+    summaries = {path: found for path, found in report.load(summaries_path).items() if path in listed}
+    for path, entry in sorted(listed.items()):
         source = cache_path(cache, path)
         # A page that left the sitemap is no longer checked; the unlisted books never were in it.
         gone = entry.get("listed") is False and entry.get("lastmod") is not None
-        if not source.exists() and not (entry.get("unavailable") or gone):
-            continue
+        cached = source.exists()
         url, old = page_url(path), before.get(path)
         findings: List[dict] = []
         page = None
-        if source.exists():
+        reading: Optional[dict] = None
+        if cached:
             try:
                 page = parse_page(source.read_text(encoding="utf-8"), path)
             except Exception as error:  # A page that breaks the parser must not pass silently.
@@ -147,15 +151,14 @@ def extract_all(cache: Path, output: Path, changes_path: Path, pages_path: Path,
         elif gone:
             findings.append(report.finding("unreachable", "unlisted", url, "", [],
                                            "the page left the sitemap: no longer checked, its last reading stays"))
-        ids = {"vendor": set(), "read": set(), "ruled": set(), "failed": set(), "unaccounted": set()}
         if page:
-            findings += page.findings
+            found = list(page.findings)
             ids = page.accounting()
             places: Dict[Tuple[str, str], List[str]] = {}
             for bug in sorted(ids["unaccounted"], key=bug_key):
                 places.setdefault(page.listed[bug], []).append(bug)
             for (where_page, where), bugs in places.items():
-                findings.append(report.finding("suspect", "unaccounted", where_page, where, bugs,
+                found.append(report.finding("suspect", "unaccounted", where_page, where, bugs,
                                                "issue IDs the page lists that no rule of the code accounts for"))
             count = len(ids["read"])
             had = len(issue_ids(old.get("issues", []))) if old else 0
@@ -163,19 +166,32 @@ def extract_all(cache: Path, output: Path, changes_path: Path, pages_path: Path,
                 findings.append(report.finding("suspect", "lost_bugs", url, "", [], f"the page had {had} issues and has none now"))
             elif had and count < (1 - report.DROP_LIMIT) * had:
                 findings.append(report.finding("suspect", "drop", url, "", [], f"{count} issues read, {had} before"))
-            headings[path] = page.headings
-            if page.prose:
-                prose.append({"key": path, "title": page.title, "page": url, "count": len(page.prose),
-                              "ids": sorted(page.prose, key=bug_key)[:report.EXAMPLES]})
+            reading = report.summary(page.title, found, ids, page.headings, page.prose)
+        elif not cached:
+            reading = summaries.get(path)
+            if reading is None and old:
+                reading = report.last_reading(old.get("title") or "", len(issue_ids(old.get("issues", []))))
+            if reading is None and not entry.get("unavailable"):
+                findings.append(report.finding("unreachable", "http", url, "", [], "the page was never fetched"))
+        if reading:
+            findings += reading["findings"]
+            headings[path] = reading["headings"]
+            if reading["prose"]:
+                prose.append({"key": path, "title": reading["title"], "page": url, "count": len(reading["prose"]),
+                              "ids": sorted(reading["prose"], key=bug_key)[:report.EXAMPLES]})
+        ids = reading["ids"] if reading else report.NO_IDS
         urls[path] = url
-        keep = page is None or any(f["rule"] in ("parse_error", "lost_bugs", "drop") for f in findings)
+        # A page this run had no reason to fetch again is read already: nothing is kept in place of a new reading.
+        keep = (cached or bool(entry.get("unavailable")) or gone) and (
+            page is None or any(f["rule"] in ("parse_error", "lost_bugs", "drop") for f in findings))
         if page and not keep:
             target = output_path(output, entry["branch"], path)
             if not baseline:
                 changes.extend(page_changes(page, old, date))
             write_page(target, path, entry["branch"], page)
+            summaries[path] = reading
             written[path] = json.loads(target.read_text(encoding="utf-8"))
-        title = page.title if page and page.title else (old or {}).get("title") or url
+        title = (reading or {}).get("title") or (old or {}).get("title") or url
         # "Limitations": a page of a whole branch does not always name it.
         if title != url and entry["branch"] not in title:
             title = f"{title} ({group_of(path)} {entry['branch']})"
@@ -191,7 +207,7 @@ def extract_all(cache: Path, output: Path, changes_path: Path, pages_path: Path,
         totals = groups.setdefault(group, {"name": group, "documents": 0, "vendor": 0, "read": 0, "ruled": 0, "failed": 0, "unaccounted": 0})
         totals["documents"] += 1
         for bucket in ("vendor", "read", "ruled", "failed", "unaccounted"):
-            totals[bucket] += len(ids[bucket])
+            totals[bucket] += report.size(ids[bucket])
         if report.status_of(findings) != "read":
             # The pages record no date of their own reading: a reading already kept keeps its date.
             kept = ((previous.get(path) or {}).get("kept") or "—") if keep and old else None
@@ -199,6 +215,7 @@ def extract_all(cache: Path, output: Path, changes_path: Path, pages_path: Path,
     for found in entries:
         if found["status"] in report.TO_FIX:
             log.warning("%s: %s %s", found["key"], found["status"], ", ".join(sorted({f["rule"] for f in found["findings"]})))
+    report.save_summaries(summaries_path, summaries)
     order = [PRODUCT, SERIES_NAME]
     summary = report.build(report_path, entries, len(pages), sorted(groups.values(), key=lambda g: order.index(g["name"])),
                            report.unused_sections(headings, urls), prose)

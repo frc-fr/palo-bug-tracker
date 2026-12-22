@@ -207,13 +207,18 @@ def fetch_pages(pages: Dict[str, dict], cache: Path, client: Client, today: str,
     fetched = []
     for path in sorted(p for p, entry in pages.items() if due(entry)):
         entry = pages[path]
-        response = client.request("GET", page_url(path))
-        if response.status_code != 200:
-            log.error("%s: %s", path, response.status_code)
-            entry["unavailable"] = True
+        try:
+            response = client.request("GET", page_url(path))
+            if response.status_code != 200:
+                log.error("%s: %s", path, response.status_code)
+                entry["unavailable"] = True
+                continue
+            # The server names no charset: requests would read the UTF-8 pages as Latin-1.
+            content = content_of(response.content.decode("utf-8", errors="replace"))
+        except (RuntimeError, OSError, ValueError) as error:
+            # Still due: fetched on the next run. The other pages go on.
+            log.error("%s not fetched: %s", path, error)
             continue
-        # The server names no charset: requests would read the UTF-8 pages as Latin-1.
-        content = content_of(response.content.decode("utf-8", errors="replace"))
         target = cache_path(cache, path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
